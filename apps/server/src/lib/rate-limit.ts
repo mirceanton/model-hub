@@ -34,7 +34,8 @@ export function ipKeyGenerator(request: FastifyRequest): string {
  * was built for.
  */
 export function userKeyGenerator(request: FastifyRequest): string {
-  return request.user ? `user:${request.user.id}` : `ip:${request.ip}`;
+  const userId = request.user?.id ?? request.transfer?.sub;
+  return userId === undefined ? `ip:${request.ip}` : `user:${userId}`;
 }
 
 export interface RouteRateLimitOptions {

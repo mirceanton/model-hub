@@ -36,6 +36,7 @@ const OIDC_CONFIG: Config = {
     redirectUrl: "http://localhost:4000/auth/callback",
   },
   sessionSecret: "a".repeat(32),
+  transferSigningKey: null,
   oidcGroupsClaim: null,
   oidcDefaultRole: undefined,
   oidcAdminGroups: [],

@@ -28,6 +28,7 @@ import { registerTrashRoutes } from "./routes/trash.js";
 import { registerVersionRoutes } from "./routes/versions.js";
 import { registerMcpRoutes } from "../mcp/server.js";
 import { registerStaticSpa } from "./static.js";
+import { TRANSFER_PREFIX } from "./transfer.js";
 
 // Generous for large/multi-plate sliced files — shared by both the create-model
 // and upload-new-version routes, which both accept raw .stl/.3mf/.obj/.step/.stp uploads.
@@ -35,12 +36,30 @@ const MAX_UPLOAD_FILE_BYTES = 1024 * 1024 * 1024; // 1GB
 
 export function buildApp(db: DbClient, config: Config): FastifyInstance {
   const app = Fastify({
+    // Fastify's default 404 logger interpolates the raw URL into its message.
+    logController: new Fastify.LogController({
+      disableRequestLogging: (request) => request.url.startsWith(TRANSFER_PREFIX),
+    }),
     logger: {
       level: config.logLevel,
       transport: process.env.NODE_ENV === "production" ? undefined : { target: "pino-pretty" },
+      serializers: {
+        req(request: import("fastify").FastifyRequest) {
+          const version = request.headers["accept-version"];
+          return {
+            method: request.method,
+            url: request.url.startsWith(TRANSFER_PREFIX) ? request.url.split("?", 1)[0] : request.url,
+            version: typeof version === "string" ? version : undefined,
+            host: request.host,
+            remoteAddress: request.ip,
+            remotePort: request.socket?.remotePort,
+          };
+        },
+      },
     },
   });
 
+  app.decorateRequest("transfer", null);
   app.register(cookie, { secret: config.sessionSecret ?? undefined });
   app.register(multipart, { limits: { fileSize: MAX_UPLOAD_FILE_BYTES } });
   // global: false -- limits are applied per-route (via each route's `config.rateLimit`,
@@ -88,7 +107,7 @@ export function buildApp(db: DbClient, config: Config): FastifyInstance {
     registerProjectRoutes(instance, db);
     registerProjectExportRoutes(instance, db);
     registerProjectThumbnailRoutes(instance, db);
-    registerFileRoutes(instance, db);
+    registerFileRoutes(instance, db, config);
     registerDownloadRoutes(instance, db);
     registerVersionRoutes(instance, db, config);
     registerThumbnailRoutes(instance, db);

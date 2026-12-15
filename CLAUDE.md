@@ -227,11 +227,11 @@ explicit change via the `/admin` UI.
 ### MCP endpoint (`apps/server/src/mcp/`)
 
 `POST /api/mcp` is a stateless MCP server (Streamable HTTP, JSON responses)
-exposing 27 tools over the existing REST routes — model CRUD, base64 file
+exposing 30 tools over the existing REST routes — model CRUD, file
 upload/download, version history/diff/restore, tags, projects/pins, trash.
 Design constraints worth knowing before touching it:
 
-- **Thin wrappers, no duplicated logic.** Every tool calls the real route
+- **Thin wrappers, no duplicated logic.** Most tools call the real route
   via `app.inject()` (`tools.ts`), so validation, git semantics and error
   shapes stay identical to the UI's API by construction.
 - **Auth is reused, never bypassed.** The route lives under `/api/*`, so
@@ -244,6 +244,13 @@ Design constraints worth knowing before touching it:
   tool fails closed (refused) when the request resolved no user. This gates
   only the MCP surface — the same token can still hit those ungated REST
   routes directly until the RBAC sweep reaches them.
+- **Signed file transfers.** `get_download_url` (viewer),
+  `create_upload_url` (editor) and `create_model_upload_url` (editor) mint
+  five-minute URLs under `WEB_BASE_URL`. Minting uses the same MCP auth;
+  the three transfer routes opt out of the PAT/session guard and verify the
+  signed scope before calling the shared REST handlers. The URLs work
+  without headers and remain valid until expiry, including across restarts
+  using the same `TRANSFER_SIGNING_KEY` or fallback `SESSION_SECRET`.
 - **WebStandard transport, not the Node one.** The SDK's
   `StreamableHTTPServerTransport` wraps `@hono/node-server` and needs raw
   Node streams — incompatible with Fastify's reply lifecycle and with

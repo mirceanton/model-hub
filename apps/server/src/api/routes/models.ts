@@ -13,7 +13,7 @@ import type {
 } from "@model-hub/shared";
 import { classifyAttachmentExtension } from "@model-hub/shared";
 import { and, asc, desc, eq, isNotNull, isNull, sql } from "drizzle-orm";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { requireRole } from "../../auth/guard.js";
 import type { Config } from "../../config.js";
 import type { DbClient } from "../../db/client.js";
@@ -56,6 +56,7 @@ import { getLog } from "../../sync/git.js";
 import { runExclusive } from "../../sync/queue.js";
 import { LOCAL_UPLOAD_IDENTITY, reconcileModelCore } from "../../sync/reconcile.js";
 import { enqueueThumbnail, maybeEnqueueThumbnail } from "../../thumbnails/trigger.js";
+import { authorizeTransfer, TRANSFER_PATHS } from "../transfer.js";
 
 export function toApiModel(row: ModelRow, tags: Tag[], duplicateModels: DuplicateModelRef[] = []): Model {
   return {
@@ -299,35 +300,7 @@ export function registerModelRoutes(
     };
   });
 
-  // Client must send the "title" field before any "files" parts — the
-  // library-root directory (derived from the title) has to exist before
-  // uploaded files can be streamed into it.
-  //
-  // No `body` schema here: this is a `multipart/form-data` request consumed
-  // field-by-field via `request.parts()` (not `@fastify/multipart`'s
-  // `attachFieldsToBody`), so `request.body` is never populated for Fastify
-  // to validate against — a JSON `body` schema would document nothing real
-  // and risk mismatching actual behavior. `consumes` + the description below
-  // are what make the multipart shape show up in the generated spec.
-  app.post(
-    "/api/models",
-    {
-      config: { rateLimit: uploadRateLimit(config) },
-      schema: {
-        tags: ["models"],
-        summary: "Create a model",
-        description:
-          "Multipart upload: a required `title` field (sent before any `files` parts), " +
-          "optional repeated `tags` and `sourceUrl` fields, then one or more `files` parts " +
-          "(at least one must be a .stl/.3mf/.obj/.step/.stp model file; images/pdf attachments may ride along).",
-        consumes: ["multipart/form-data"],
-        response: {
-          201: modelSchema,
-          400: errorResponseWithSkippedFilesSchema,
-        },
-      },
-    },
-    async (request, reply) => {
+  const createModel = async (request: FastifyRequest, reply: FastifyReply) => {
     let title: string | undefined;
     let sourceUrl: string | undefined;
     const tagNames: string[] = [];
@@ -452,7 +425,33 @@ export function registerModelRoutes(
     return reply
       .code(201)
       .send(toApiModel(updatedRow, getTagsForModel(db, modelRow.id), getDuplicateModels(db, modelRow.id)));
-  });
+  };
+
+  // Multipart is consumed through request.parts(); there is no request.body to validate.
+  const createOptions = {
+    config: { rateLimit: uploadRateLimit(config) },
+    schema: {
+      tags: ["models"],
+      summary: "Create a model",
+      description:
+        "Multipart upload: a required `title` field (sent before any `files` parts), " +
+        "optional repeated `tags` and `sourceUrl` fields, then one or more `files` parts " +
+        "(at least one must be a .stl/.3mf/.obj/.step/.stp model file; images/pdf attachments may ride along).",
+      consumes: ["multipart/form-data"],
+      response: {
+        201: modelSchema,
+        400: errorResponseWithSkippedFilesSchema,
+      },
+    },
+  };
+  app.post("/api/models", createOptions, createModel);
+  if (config.mcpEnabled) {
+    app.post(TRANSFER_PATHS.create, {
+      config: { ...createOptions.config, signedTransfer: true },
+      schema: { ...createOptions.schema, hide: true },
+      onRequest: authorizeTransfer(config, "create"),
+    }, createModel);
+  }
 
   app.get<{ Params: { id: string } }>(
     "/api/models/:id",

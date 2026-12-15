@@ -140,10 +140,29 @@ privileges. Single-user mode stays open like the rest of the API.
 The endpoint is stateless: no `initialize` handshake is required, each POST
 is self-contained, and GET/DELETE return 405 (no SSE stream). That makes it
 safe behind load balancers and trivially proxyable (e.g. LiteLLM's url-mode
-MCP registration). File transfers are bounded by `MCP_MAX_FILE_BYTES`
+MCP registration). Inline base64 transfers are bounded by `MCP_MAX_FILE_BYTES`
 (default 25 MiB) and `MCP_MAX_FILES_PER_CALL` (default 5); larger files get
 a `tooLarge` error pointing at the REST download path instead. Set
 `MCP_ENABLED=false` to turn the endpoint off entirely.
+
+For direct transfers, set `WEB_BASE_URL` to ModelHub's public URL. Use a
+stable `TRANSFER_SIGNING_KEY` (at least 32 characters) or the existing
+`SESSION_SECRET`. The tools return a URL, HTTP method and ISO 8601
+`expiresAt`. The URL itself authorizes the transfer for five minutes and
+can be reused until expiry. Pass it to curl quoted, with no auth header:
+
+| MCP tool | Curl example (`$URL` from the tool result) |
+| --- | --- |
+| `get_download_url` — one file from the current working tree | `curl --fail "$URL" -o part.stl` |
+| `create_upload_url` — add or replace files on an existing model | `curl --fail -F 'files=@part.stl' "$URL"` |
+| `create_model_upload_url` — create a new model with its initial files | `curl --fail -F 'title=My Model' -F 'files=@part.stl' "$URL"` |
+
+Use repeated `files` fields for multiple files. For a new model, send
+`title` before the files and include optional `tags` (repeatable) and
+`sourceUrl` fields as needed. For a new version, set `message` at mint time
+or in the multipart form; the signed message takes precedence. Direct
+uploads use the same size and rate limits as REST uploads. Treat signed
+URLs as credentials and omit their query strings from proxy access logs.
 
 ## Development
 
