@@ -74,6 +74,7 @@ export function registerMcpRoutes(app: FastifyInstance, config: Config): void {
         "model-hub manages a library of 3D-printable model files (STL/3MF/OBJ/STEP) with git-backed versioning. " +
         "Use list_models/get_model to discover models and their files (relativePath) and version history (gitLog). " +
         "create_model and upload_files take base64-encoded file contents; download_file/download_model return base64. " +
+        "Use get_download_url, create_upload_url and create_model_upload_url to transfer raw files over HTTP without sending ModelHub credentials. " +
         "delete_model moves a model to the recoverable trash; purge_trash is permanent — confirm with the user first. " +
         "Tool access follows the calling token's role: viewer reads, editor creates/uploads/edits, admin deletes.",
     });

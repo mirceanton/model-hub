@@ -22,6 +22,7 @@ export function buildTestConfig(overrides: Partial<Config> = {}): Config {
     staticWebDir: null,
     oidc: null,
     sessionSecret: null,
+    transferSigningKey: null,
     oidcGroupsClaim: null,
     oidcDefaultRole: undefined,
     oidcAdminGroups: [],

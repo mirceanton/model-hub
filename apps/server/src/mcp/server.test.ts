@@ -110,12 +110,15 @@ const EXPECTED_TOOLS = [
   "list_models",
   "get_model",
   "download_file",
+  "get_download_url",
   "download_model",
   "list_tags",
   "list_projects",
   "get_project",
   "list_trash",
   "create_model",
+  "create_upload_url",
+  "create_model_upload_url",
   "update_model",
   "upload_files",
   "restore_version",
@@ -513,6 +516,14 @@ describe("MCP endpoint — single-user mode", () => {
       await disabled.close();
     }
   });
+
+  it("fails closed when no signing secret is configured", async () => {
+    const result = await callTool(app, "create_model_upload_url", {});
+    expect(result.ok).toBe(false);
+    expect(result.data.error).toContain("TRANSFER_SIGNING_KEY");
+    const unsigned = await app.inject({ method: "POST", url: "/api/transfer/models" });
+    expect(unsigned.statusCode).toBe(401);
+  });
 });
 
 describe("MCP endpoint — OIDC mode (PAT auth + RBAC)", () => {
@@ -531,6 +542,7 @@ describe("MCP endpoint — OIDC mode (PAT auth + RBAC)", () => {
       redirectUrl: "http://localhost:4000/auth/callback",
     },
     sessionSecret: "a".repeat(32),
+    webBaseUrl: "https://models.example.com/",
   };
 
   beforeEach(async () => {
@@ -627,6 +639,70 @@ describe("MCP endpoint — OIDC mode (PAT auth + RBAC)", () => {
     expect(adminDel.ok).toBe(true);
   });
 
+  it("mints public URLs by role and transfers files without PAT or session credentials", async () => {
+    const editor = bearer(editorToken);
+    const viewer = bearer(viewerToken);
+    const filename = "part #1.stl";
+    const viewerCreate = await callTool(app, "create_model_upload_url", {}, viewer);
+    expect(viewerCreate.ok).toBe(false);
+    expect(viewerCreate.data.error).toContain("editor");
+
+    const create = await callTool(app, "create_model_upload_url", {}, { ...editor, host: "internal.example" });
+    const createUrl = checkTransferUrl(create, "POST", "/api/transfer/models");
+    const createForm = new FormData();
+    createForm.set("title", "Transferred model");
+    createForm.append("tags", "from-transfer");
+    createForm.append("files", new Blob([STL_BYTES]), filename);
+    const created = await postTransfer(app, createUrl, createForm);
+    expect(created.statusCode).toBe(201);
+    const { id } = created.json<{ id: number }>();
+
+    const viewerUpload = await callTool(app, "create_upload_url", { id }, viewer);
+    expect(viewerUpload.ok).toBe(false);
+    expect(viewerUpload.data.error).toContain("editor");
+
+    const download = await callTool(app, "get_download_url", { id, path: filename }, viewer);
+    const downloadUrl = checkTransferUrl(download, "GET", `/api/transfer/${id}/download`);
+    const downloaded = await app.inject({ method: "GET", url: downloadUrl.toString() });
+    expect(downloaded.statusCode).toBe(200);
+    expect(downloaded.headers["cache-control"]).toBe("no-store");
+    expect(downloaded.rawPayload).toEqual(Buffer.from(STL_BYTES));
+
+    const wrongPath = new URL(downloadUrl);
+    wrongPath.searchParams.set("path", "other.stl");
+    expect((await app.inject({ method: "GET", url: wrongPath.toString() })).statusCode).toBe(401);
+    // Even an admin PAT cannot substitute for a missing transfer signature.
+    const unsigned = await app.inject({
+      method: "GET",
+      url: downloadUrl.pathname,
+      headers: bearer(adminToken),
+    });
+    expect(unsigned.statusCode).toBe(401);
+    expect((await app.inject({ method: "GET", url: `/api/models/${id}/files/${encodeURIComponent(filename)}` })).statusCode).toBe(401);
+
+    // Put the download token on an upload route for the same model; the
+    // operation check must reject it before Fastify reads any multipart data.
+    const wrongOperation = new URL(downloadUrl);
+    wrongOperation.pathname = `/api/transfer/${id}/upload`;
+    expect((await app.inject({ method: "POST", url: wrongOperation.toString() })).statusCode).toBe(401);
+
+    const upload = await callTool(app, "create_upload_url", { id, message: "Signed commit message" }, editor);
+    const uploadUrl = checkTransferUrl(upload, "POST", `/api/transfer/${id}/upload`);
+    const uploadForm = new FormData();
+    uploadForm.set("message", "Unsigned form message");
+    const updatedBytes = STL_BYTES.replaceAll("bracket", "updated");
+    uploadForm.append("files", new Blob([updatedBytes]), filename);
+    const uploaded = await postTransfer(app, uploadUrl, uploadForm);
+    expect(uploaded.statusCode).toBe(200);
+    expect(uploaded.json().committed).toBe(true);
+
+    const detail = await callTool(app, "get_model", { id }, viewer);
+    expect(detail.data.gitLog).toMatchObject([{ message: "Signed commit message" }, { message: "Initial import" }]);
+    // A GET URL points at the working tree, so it serves the updated bytes
+    // on a second use within its validity window.
+    expect((await app.inject({ method: "GET", url: downloadUrl.toString() })).rawPayload).toEqual(Buffer.from(updatedBytes));
+  });
+
   it("fails closed when the request resolved no user (internal render token)", async () => {
     // The render token gets past the guard without setting request.user;
     // tool role checks must refuse rather than skip.
@@ -645,3 +721,26 @@ describe("MCP endpoint — OIDC mode (PAT auth + RBAC)", () => {
     expect(after.status).toBe(401);
   });
 });
+
+function checkTransferUrl(result: Awaited<ReturnType<typeof callTool>>, method: string, pathname: string): URL {
+  expect(result.ok).toBe(true);
+  expect(result.data.method).toBe(method);
+  const url = new URL(String(result.data.url));
+  expect(url.origin).toBe("https://models.example.com");
+  expect(url.pathname).toBe(pathname);
+  expect(url.searchParams.has("token")).toBe(true);
+  const remainingMs = Date.parse(String(result.data.expiresAt)) - Date.now();
+  expect(remainingMs).toBeGreaterThan(0);
+  expect(remainingMs).toBeLessThanOrEqual(300_000);
+  return url;
+}
+
+async function postTransfer(app: FastifyInstance, url: URL, form: FormData) {
+  const body = new Response(form);
+  return app.inject({
+    method: "POST",
+    url: url.toString(),
+    headers: { "content-type": body.headers.get("content-type")! },
+    payload: Buffer.from(await body.arrayBuffer()),
+  });
+}

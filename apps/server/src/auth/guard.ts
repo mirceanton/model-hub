@@ -37,12 +37,16 @@ export function registerAuthGuard(app: FastifyInstance, db: DbClient, config: Co
   if (!config.oidc) {
     const localOwner = ensureLocalOwner(db);
     app.addHook("onRequest", async (request) => {
+      if (request.routeOptions.config.signedTransfer) return;
       request.user = localOwner;
     });
     return;
   }
 
   app.addHook("onRequest", async (request, reply) => {
+    // Only the explicit transfer routes opt in, and each verifies its own signature.
+    if (request.routeOptions.config.signedTransfer) return;
+
     // The headless thumbnail worker's page never has a user session (see
     // internal-token.ts) — let its own file-fetch requests through.
     if (request.headers[INTERNAL_RENDER_HEADER] === INTERNAL_RENDER_TOKEN) {

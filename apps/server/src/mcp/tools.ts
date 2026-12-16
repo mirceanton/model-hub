@@ -7,6 +7,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ShapeOutput, ZodRawShapeCompat } from "@modelcontextprotocol/sdk/server/zod-compat.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { TRANSFER_PATHS } from "../api/transfer.js";
+import { getTransferSigningKey, mintTransferToken, type TransferGrant } from "../auth/transfer-token.js";
 import type { Config } from "../config.js";
 import type { UserRow } from "../db/schema.js";
 import { roleSatisfies } from "../lib/roles.js";
@@ -29,8 +31,8 @@ export interface McpRequestContext {
 
 /**
  * The MCP tool surface is a thin protocol adapter over the existing REST
- * API: every tool calls the same route handlers via app.inject(), so MCP
- * and REST stay behaviorally identical by construction (the same convention
+ * API: tools use app.inject() or issue signed URLs for shared route handlers,
+ * so MCP and REST stay behaviorally identical (the same convention
  * the bulk routes follow — see models.ts's bulk endpoints). No business
  * logic is duplicated here; this file only translates MCP arguments into
  * HTTP requests and HTTP responses into MCP tool results.
@@ -223,6 +225,27 @@ async function getIndexedFiles(
   return [...(detail.files ?? []), ...(detail.attachments ?? [])];
 }
 
+async function transferUrlResult(ctx: McpRequestContext, grant: TransferGrant): Promise<CallToolResult> {
+  const key = getTransferSigningKey(ctx.config);
+  if (!key) return errorResult("transfer URLs require TRANSFER_SIGNING_KEY or SESSION_SECRET");
+
+  const { user } = unwrapJson(await injectApi(ctx, "GET", "/api/auth/me")) as {
+    user: Pick<UserRow, "id" | "role"> | null;
+  };
+  if (!user || user.id !== ctx.user?.id) return errorResult("transfer URLs require an authenticated user");
+
+  const { token, expiresAt } = mintTransferToken(key, grant, user);
+  const route = TRANSFER_PATHS[grant.op].replace(":id", String(grant.modelId));
+  const url = new URL(`${ctx.config.webBaseUrl.replace(/\/+$/, "")}${route}`);
+  if (grant.op === "download") url.searchParams.set("path", grant.path);
+  url.searchParams.set("token", token);
+  return jsonResult({
+    url: url.toString(),
+    method: grant.op === "download" ? "GET" : "POST",
+    expiresAt: new Date(expiresAt).toISOString(),
+  });
+}
+
 /**
  * Shared tail for download_file/download_model: inline the bytes as base64.
  * Callers pre-check the indexed size; the check here is the backstop (e.g.
@@ -409,6 +432,26 @@ export function registerMcpTools(server: McpServer, ctx: McpRequestContext): voi
   defineTool(
     server,
     ctx,
+    "get_download_url",
+    {
+      description: "Get a five-minute signed GET URL for one indexed file in the model's current version. Download raw bytes over HTTP without an Authorization header.",
+      inputSchema: {
+        id: modelIdSchema,
+        path: z.string().min(1).describe("Exact relativePath from get_model's files or attachments list"),
+      },
+      minRole: "viewer",
+      annotations: { readOnlyHint: true },
+    },
+    async ({ id, path }) => {
+      const files = await getIndexedFiles(ctx, id);
+      if (!files.some((file) => file.relativePath === path)) return errorResult("HTTP 404: file not found");
+      return transferUrlResult(ctx, { op: "download", modelId: id, path });
+    },
+  );
+
+  defineTool(
+    server,
+    ctx,
     "download_model",
     {
       description: `Download a whole model as a zip of its current files (every indexed model file and attachment in the working tree; no git history). Returns filename, sizeBytes, contentBase64. ${fileLimitNote} The limit applies to the model's total uncompressed size; larger models return a tooLarge error with the REST path instead.`,
@@ -499,6 +542,36 @@ export function registerMcpTools(server: McpServer, ctx: McpRequestContext): voi
   );
 
   // ---- Mutating tools (editor+) -------------------------------------------
+
+  defineTool(
+    server,
+    ctx,
+    "create_upload_url",
+    {
+      description: "Get a five-minute signed POST URL to add or replace files on an existing model and commit a new version. Send multipart files (repeat the 'files' field) without an Authorization header.",
+      inputSchema: {
+        id: modelIdSchema,
+        message: z.string().max(512).optional().describe("Commit message. If omitted, the multipart 'message' field or the default is used."),
+      },
+      minRole: "editor",
+    },
+    async ({ id, message }) => {
+      unwrapJson(await injectApi(ctx, "GET", `/api/models/${id}`));
+      return transferUrlResult(ctx, { op: "upload", modelId: id, message });
+    },
+  );
+
+  defineTool(
+    server,
+    ctx,
+    "create_model_upload_url",
+    {
+      description: "Get a five-minute signed POST URL to create a model with its initial files, without an Authorization header. Send multipart 'title' before 'files'; optional fields are repeated 'tags' and 'sourceUrl'. Include at least one model file.",
+      inputSchema: {},
+      minRole: "editor",
+    },
+    async () => transferUrlResult(ctx, { op: "create", modelId: null }),
+  );
 
   defineTool(
     server,

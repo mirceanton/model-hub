@@ -4,7 +4,7 @@ import { join, resolve, sep } from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { BulkResponse, BulkResult, ModelFilesBulkRequest } from "@model-hub/shared";
 import { and, eq } from "drizzle-orm";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { requireRole } from "../../auth/guard.js";
 import type { Config } from "../../config.js";
 import type { DbClient } from "../../db/client.js";
@@ -25,6 +25,7 @@ import {
   modelDiffSchema,
   numericIdParamSchema,
 } from "../schemas.js";
+import { authorizeTransfer, TRANSFER_PATHS } from "../transfer.js";
 
 type DeleteFileOutcome =
   | { ok: true; committed: boolean }
@@ -74,93 +75,101 @@ async function deleteSingleFile(
 }
 
 export function registerVersionRoutes(app: FastifyInstance, db: DbClient, config: Config): void {
-
   // No `body` schema: multipart/form-data consumed field-by-field via
   // `request.parts()` (see models.ts's create-model route for the same
   // reasoning), so `request.body` is never populated for Fastify to
   // validate against.
-  app.post<{ Params: { id: string } }>(
-    "/api/models/:id/upload",
-    {
-      config: { rateLimit: uploadRateLimit(config) },
-      schema: {
-        tags: ["files"],
-        summary: "Upload a new version",
-        description:
-          "Multipart upload: one or more `files` parts (model and/or attachment files) plus " +
-          "an optional `message` field used as the git commit message.",
-        params: numericIdParamSchema,
-        consumes: ["multipart/form-data"],
-        response: {
-          200: {
-            type: "object",
-            properties: {
-              ok: { type: "boolean" },
-              committed: { type: "boolean" },
-              writtenFiles: { type: "array", items: { type: "string" } },
-              skippedFiles: { type: "array", items: { type: "string" } },
-            },
-            required: ["ok", "committed", "writtenFiles", "skippedFiles"],
+  const uploadOptions = {
+    config: { rateLimit: uploadRateLimit(config) },
+    schema: {
+      tags: ["files"],
+      summary: "Upload a new version",
+      description:
+        "Multipart upload: one or more `files` parts (model and/or attachment files) plus " +
+        "an optional `message` field used as the git commit message.",
+      params: numericIdParamSchema,
+      consumes: ["multipart/form-data"],
+      response: {
+        200: {
+          type: "object",
+          properties: {
+            ok: { type: "boolean" },
+            committed: { type: "boolean" },
+            writtenFiles: { type: "array", items: { type: "string" } },
+            skippedFiles: { type: "array", items: { type: "string" } },
           },
-          400: errorResponseWithSkippedFilesSchema,
-          404: errorResponseSchema,
-          500: errorResponseSchema,
+          required: ["ok", "committed", "writtenFiles", "skippedFiles"],
         },
+        400: errorResponseWithSkippedFilesSchema,
+        404: errorResponseSchema,
+        500: errorResponseSchema,
       },
     },
-    async (request, reply) => {
-      const id = Number(request.params.id);
-      if (!Number.isInteger(id)) {
-        return reply.code(400).send({ error: "invalid model id" });
-      }
+  };
+  const uploadVersion = async (
+    request: FastifyRequest<{ Params: { id: string } }>,
+    reply: FastifyReply,
+  ) => {
+    const id = Number(request.params.id);
+    if (!Number.isInteger(id)) {
+      return reply.code(400).send({ error: "invalid model id" });
+    }
 
-      const model = getActiveModel(db, id);
-      if (!model) {
-        return reply.code(404).send({ error: "model not found" });
-      }
+    const model = getActiveModel(db, id);
+    if (!model) {
+      return reply.code(404).send({ error: "model not found" });
+    }
 
-      let message: string | undefined;
-      const writtenFiles: string[] = [];
-      const skippedFiles: string[] = [];
+    let message: string | undefined;
+    const writtenFiles: string[] = [];
+    const skippedFiles: string[] = [];
 
-      for await (const part of request.parts()) {
-        if (part.type === "file") {
-          const safeName = sanitizeUploadFilename(part.filename);
-          if (!safeName) {
-            part.file.resume(); // drain so the iterator can continue
-            skippedFiles.push(part.filename);
-            continue;
-          }
-          const dest = join(model.path, safeName);
-          await pipeline(part.file, createWriteStream(dest));
-          writtenFiles.push(safeName);
-        } else if (part.fieldname === "message" && typeof part.value === "string") {
-          message = part.value;
+    for await (const part of request.parts()) {
+      if (part.type === "file") {
+        const safeName = sanitizeUploadFilename(part.filename);
+        if (!safeName) {
+          part.file.resume(); // drain so the iterator can continue
+          skippedFiles.push(part.filename);
+          continue;
         }
+        const dest = join(model.path, safeName);
+        await pipeline(part.file, createWriteStream(dest));
+        writtenFiles.push(safeName);
+      } else if (part.fieldname === "message" && typeof part.value === "string") {
+        message = part.value;
       }
+    }
 
-      if (writtenFiles.length === 0) {
-        return reply.code(400).send({
-          error: "no valid model or attachment files (.stl/.3mf/.obj/.step/.stp/.png/.jpg/.jpeg/.webp/.gif/.pdf) were uploaded",
-          skippedFiles,
-        });
-      }
+    if (writtenFiles.length === 0) {
+      return reply.code(400).send({
+        error: "no valid model or attachment files (.stl/.3mf/.obj/.step/.stp/.png/.jpg/.jpeg/.webp/.gif/.pdf) were uploaded",
+        skippedFiles,
+      });
+    }
 
-      const commitMessage = message?.trim() || `Uploaded ${writtenFiles.join(", ")}`;
-      const result = await runExclusive(model.path, () =>
-        reconcileModelCore(db, model, {
-          identity: LOCAL_UPLOAD_IDENTITY,
-          commitMessage,
-        }),
-      );
+    const signedMessage = request.transfer?.op === "upload" ? request.transfer.message : undefined;
+    const commitMessage = (signedMessage ?? message)?.trim() || `Uploaded ${writtenFiles.join(", ")}`;
+    const result = await runExclusive(model.path, () =>
+      reconcileModelCore(db, model, {
+        identity: LOCAL_UPLOAD_IDENTITY,
+        commitMessage,
+      }),
+    );
 
-      if (result.status === "error") {
-        return reply.code(500).send({ error: result.error });
-      }
-      maybeEnqueueThumbnail(db, model, result);
-      return { ok: true, committed: result.committed, writtenFiles, skippedFiles };
-    },
-  );
+    if (result.status === "error") {
+      return reply.code(500).send({ error: result.error });
+    }
+    maybeEnqueueThumbnail(db, model, result);
+    return { ok: true, committed: result.committed, writtenFiles, skippedFiles };
+  };
+  app.post<{ Params: { id: string } }>("/api/models/:id/upload", uploadOptions, uploadVersion);
+  if (config.mcpEnabled) {
+    app.post<{ Params: { id: string } }>(TRANSFER_PATHS.upload, {
+      config: { ...uploadOptions.config, signedTransfer: true },
+      schema: { ...uploadOptions.schema, hide: true },
+      onRequest: authorizeTransfer(config, "upload"),
+    }, uploadVersion);
+  }
 
   app.post<{ Params: { id: string }; Body: { sha?: string } }>(
     "/api/models/:id/restore",

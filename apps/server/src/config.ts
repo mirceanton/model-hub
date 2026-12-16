@@ -40,6 +40,7 @@ const envSchema = z.object({
   OIDC_CLIENT_SECRET: z.string().min(1).optional(),
   OIDC_REDIRECT_URL: z.string().url().optional(),
   SESSION_SECRET: z.string().min(32, "SESSION_SECRET must be at least 32 characters").optional(),
+  TRANSFER_SIGNING_KEY: z.string().min(32).optional(),
   // Every one of these mirrors a value otherwise configured via the /admin
   // UI's SSO tab (auth_settings/oidc_group_role_mappings tables) -- setting
   // it here force-enforces that value fresh on every boot, "env always
@@ -96,6 +97,7 @@ export type Config = {
   /** null means single-user mode: no auth middleware is mounted at all. */
   oidc: OidcConfig | null;
   sessionSecret: string | null;
+  transferSigningKey: string | null;
   /** OIDC_GROUPS_CLAIM. Null if unset, in which case the DB-configured (or default "groups") claim name applies. */
   oidcGroupsClaim: string | null;
   /**
@@ -268,6 +270,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     staticWebDir: parsed.STATIC_WEB_DIR ?? null,
     oidc,
     sessionSecret: parsed.SESSION_SECRET ?? null,
+    transferSigningKey: parsed.TRANSFER_SIGNING_KEY ?? null,
     oidcGroupsClaim: parsed.OIDC_GROUPS_CLAIM ?? null,
     oidcDefaultRole,
     oidcAdminGroups,
