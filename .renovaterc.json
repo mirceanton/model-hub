@@ -1,4 +1,12 @@
 {
     "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-    "extends": ["github>mirceanton/renovate-config//default.json5"]
+    "extends": ["github>mirceanton/renovate-config//default.json5"],
+    "packageRules": [
+        {
+            "description": "The playwright npm package must match the Playwright base image, or thumbnails can't find Chromium",
+            "matchPackageNames": ["mcr.microsoft.com/playwright", "playwright"],
+            "groupName": "playwright",
+            "groupSlug": "playwright"
+        }
+    ]
 }
