@@ -365,7 +365,7 @@ export function registerModelRoutes(
       return reply.code(400).send({ error: validationError });
     }
 
-    // Attachments (images/pdf) may ride along with a new model, but can't
+    // Attachments (images/pdf/.sc/.md) may ride along with a new model, but can't
     // create one on their own — a model needs at least one mesh file to
     // sync/view/thumbnail.
     const hasModelFile = writtenFiles.some((name) =>
@@ -436,7 +436,7 @@ export function registerModelRoutes(
       description:
         "Multipart upload: a required `title` field (sent before any `files` parts), " +
         "optional repeated `tags` and `sourceUrl` fields, then one or more `files` parts " +
-        "(at least one must be a .stl/.3mf/.obj/.step/.stp model file; images/pdf attachments may ride along).",
+        "(at least one must be a .stl/.3mf/.obj/.step/.stp model file; images/pdf/.sc/.md attachments may ride along).",
       consumes: ["multipart/form-data"],
       response: {
         201: modelSchema,
@@ -488,7 +488,7 @@ export function registerModelRoutes(
       extension: f.extension,
     }));
     // `files` (model .stl/.3mf/.obj/.step/.stp files — viewer/primary-file candidates)
-    // and `attachments` (images/pdf — see classifyAttachmentExtension) are
+    // and `attachments` (images/pdf/.sc/.md — see classifyAttachmentExtension) are
     // both drawn from the same `files` table, since the sync engine caches
     // both categories there; only the API response splits them.
     const files = allFiles.filter((f) => classifyAttachmentExtension(f.extension) === null);

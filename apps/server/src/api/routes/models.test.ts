@@ -138,6 +138,21 @@ describe("attachments on the model detail route", () => {
     expect(body.attachments.map((f) => f.relativePath).sort()).toEqual(["manual.pdf", "photo.jpg"]);
   });
 
+  it("classifies .sc and .md files as attachments", async () => {
+    const model = await createTestModel(db, libraryRoot, "Sources", {
+      "model.stl": "solid s\nendsolid s\n",
+      "design.sc": "sc-source",
+      "README.md": "# readme",
+    });
+    const res = await app.inject({ method: "GET", url: `/api/models/${model.id}` });
+    const body = res.json() as {
+      files: { relativePath: string }[];
+      attachments: { relativePath: string }[];
+    };
+    expect(body.files.map((f) => f.relativePath)).toEqual(["model.stl"]);
+    expect(body.attachments.map((f) => f.relativePath).sort()).toEqual(["README.md", "design.sc"]);
+  });
+
   it("never picks an attachment as primaryFilePath, even when it's the only file", async () => {
     const model = await createTestModel(db, libraryRoot, "PhotosOnly", {
       "photo.jpg": "jpeg-bytes",

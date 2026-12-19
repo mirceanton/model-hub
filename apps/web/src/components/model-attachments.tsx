@@ -4,7 +4,7 @@ import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { formatBytes } from "@/lib/format"
-import { fileUrl, isImageAttachment, isPdfAttachment } from "@/lib/model-loader"
+import { fileUrl, isDocumentAttachment, isImageAttachment, isPdfAttachment } from "@/lib/model-loader"
 
 function fileName(relativePath: string): string {
   return relativePath.split("/").pop() ?? relativePath
@@ -28,12 +28,13 @@ export function ModelAttachments({
 }) {
   const images = attachments.filter((f) => isImageAttachment(f.extension))
   const pdfs = attachments.filter((f) => isPdfAttachment(f.extension))
+  const documents = attachments.filter((f) => isDocumentAttachment(f.extension))
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null)
 
   if (attachments.length === 0) {
     return (
       <p className="text-sm text-muted-foreground">
-        No attachments yet. Build photos and instruction PDFs uploaded alongside the model files
+        No attachments yet. Build photos, instruction PDFs and source/README files (.sc, .md) uploaded alongside the model files
         will show up here.
       </p>
     )
@@ -123,6 +124,45 @@ export function ModelAttachments({
                   type="application/pdf"
                   className="h-64 w-full rounded-md border bg-muted/30"
                 />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {documents.length > 0 && (
+        <div className="flex flex-col gap-2">
+          <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">
+            Documents ({documents.length})
+          </h3>
+          <div className="flex flex-col gap-2">
+            {documents.map((file) => (
+              <div
+                key={file.relativePath}
+                className="flex items-center justify-between gap-2 rounded-lg border p-3"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <FileText className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="truncate text-sm">{file.relativePath}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    {formatBytes(file.sizeBytes)}
+                  </span>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-8"
+                  title={`Download ${file.relativePath}`}
+                  nativeButton={false}
+                  render={
+                    <a
+                      href={fileUrl(modelId, file.relativePath)}
+                      download={fileName(file.relativePath)}
+                    />
+                  }
+                >
+                  <Download className="size-4" />
+                </Button>
               </div>
             ))}
           </div>

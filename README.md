@@ -1,6 +1,6 @@
 # model-hub
 
-A self-hosted 3D model library (STL/3MF/OBJ/STEP). Point it at a directory containing
+A self-hosted 3D model library (STL/3MF/OBJ/STEP; images, PDF, `.sc` and `.md` files are kept as downloadable attachments). Point it at a directory containing
 one subfolder per project and it adopts what's already there — no import
 step, no re-organizing required. Every project's file history lives in a
 real git repo, kept in sync transparently whether a new version comes
