@@ -581,7 +581,7 @@ export function registerMcpTools(server: McpServer, ctx: McpRequestContext): voi
       description: `Create a new model from uploaded files. The server creates the model directory, initializes its git repo and commits the files as the first version. ${fileLimitNote} Returns the created model (including its id).`,
       inputSchema: {
         title: z.string().min(1).describe("Display title; also seeds the directory name (sanitized server-side)"),
-        files: z.array(uploadedFileSchema).min(1).describe("The model's files (STL/3MF/STEP/... — any extension is accepted)"),
+        files: z.array(uploadedFileSchema).min(1).describe("The model's files (at least one STL/3MF/OBJ/STEP/STP model file; PNG/JPG/WEBP/GIF/PDF/.sc/.md attachments may ride along, other extensions are skipped)"),
         tags: z.array(z.string()).optional().describe("Tag names to attach; created on the fly if new"),
         sourceUrl: z.string().optional().describe("Provenance link, e.g. the Printables/Thingiverse page the model came from"),
       },

@@ -24,6 +24,8 @@ const CONTENT_TYPE_BY_EXTENSION: Record<string, string> = {
   webp: "image/webp",
   gif: "image/gif",
   pdf: "application/pdf",
+  sc: "application/octet-stream",
+  md: "text/markdown; charset=utf-8",
 };
 
 /**

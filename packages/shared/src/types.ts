@@ -6,7 +6,7 @@ export type ModelSortField = "title" | "createdAt" | "lastSyncedAt";
 export type SortOrder = "asc" | "desc";
 
 /**
- * Image/PDF extensions recognized as model *attachments* (build photos,
+ * Image/PDF/document extensions recognized as model *attachments* (build photos,
  * instruction sheets) — a first-class file category distinct from
  * ModelExtension. Never a candidate for the 3D viewer or the
  * primary-file/thumbnail-source ranking (see apps/server/src/lib/fs-utils.ts's
@@ -16,13 +16,16 @@ export type SortOrder = "asc" | "desc";
  */
 export const ATTACHMENT_IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "gif"] as const;
 export const ATTACHMENT_PDF_EXTENSIONS = ["pdf"] as const;
-export type AttachmentKind = "image" | "pdf";
+/** Source/document files (SolidCraft `.sc` checkpoints, `.md` READMEs): stored and downloadable, never previewed in 3D. */
+export const ATTACHMENT_DOCUMENT_EXTENSIONS = ["sc", "md"] as const;
+export type AttachmentKind = "image" | "pdf" | "document";
 
 /** Classifies a file extension as an attachment kind, or null if it's not an attachment (e.g. a model file). */
 export function classifyAttachmentExtension(extension: string): AttachmentKind | null {
   const ext = extension.toLowerCase();
   if ((ATTACHMENT_IMAGE_EXTENSIONS as readonly string[]).includes(ext)) return "image";
   if ((ATTACHMENT_PDF_EXTENSIONS as readonly string[]).includes(ext)) return "pdf";
+  if ((ATTACHMENT_DOCUMENT_EXTENSIONS as readonly string[]).includes(ext)) return "document";
   return null;
 }
 

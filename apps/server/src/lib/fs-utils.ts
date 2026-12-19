@@ -13,14 +13,15 @@ export const THUMBNAILS_DIRNAME = ".thumbnails";
 // so a misclick is recoverable within the retention window.
 export const TRASH_DIRNAME = ".trash";
 export const MODEL_EXTENSIONS = new Set(["stl", "3mf", "obj", "step", "stp"]);
-// Images and PDFs: recognized as model *attachments* (build photos,
-// instruction sheets) alongside the mesh files, but deliberately never a
+// Images, PDFs and source/document files (.sc SolidCraft checkpoints, .md
+// READMEs): recognized as model *attachments* (build photos, instruction
+// sheets, design sources) alongside the mesh files, but deliberately never a
 // candidate for the 3D viewer or the primary-file/thumbnail-source ranking
 // (EXTENSION_RANK/pickPrimaryFile below both only ever consider
 // MODEL_EXTENSIONS). Kept as a separate set (not merged into
 // MODEL_EXTENSIONS) so every existing MODEL_EXTENSIONS check keeps meaning
 // exactly "a mesh file", not "any tracked file".
-export const ATTACHMENT_EXTENSIONS = new Set(["png", "jpg", "jpeg", "webp", "gif", "pdf"]);
+export const ATTACHMENT_EXTENSIONS = new Set(["png", "jpg", "jpeg", "webp", "gif", "pdf", "sc", "md"]);
 const TRACKED_EXTENSIONS = new Set([...MODEL_EXTENSIONS, ...ATTACHMENT_EXTENSIONS]);
 
 const GITIGNORE_MANAGED_ENTRIES = [`${THUMBNAILS_DIRNAME}/`, ".DS_Store"];
@@ -91,7 +92,7 @@ export function isDotPath(relativePath: string): boolean {
 
 /**
  * Recursively lists model files (.stl/.3mf/.obj/.step/.stp) and attachment files
- * (images/pdf — ATTACHMENT_EXTENSIONS) under a model directory. Skips
+ * (images/pdf/.sc/.md — ATTACHMENT_EXTENSIONS) under a model directory. Skips
  * dotfiles/dot-directories (.git, .thumbnails, .modelhub-id, .gitignore).
  */
 export async function listModelFiles(modelDir: string): Promise<FileEntry[]> {

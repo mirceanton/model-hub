@@ -59,6 +59,10 @@ export function isImageAttachment(extension: string): boolean {
   return classifyAttachmentExtension(extension) === "image"
 }
 
+export function isDocumentAttachment(extension: string): boolean {
+  return classifyAttachmentExtension(extension) === "document"
+}
+
 export function isPdfAttachment(extension: string): boolean {
   return classifyAttachmentExtension(extension) === "pdf"
 }

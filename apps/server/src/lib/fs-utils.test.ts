@@ -51,6 +51,14 @@ describe("pickPrimaryFile", () => {
     expect(pickPrimaryFile(files)).toBe("a.stl");
   });
 
+  it("never picks .sc/.md files as the primary file", () => {
+    const files: FileEntry[] = [
+      { relativePath: "part.sc", sizeBytes: 100, mtime: 0, extension: "sc" },
+      { relativePath: "README.md", sizeBytes: 100, mtime: 0, extension: "md" },
+    ];
+    expect(pickPrimaryFile(files)).toBeNull();
+  });
+
   it("never picks an attachment (image/pdf) file, even if it's the only file", () => {
     const files: FileEntry[] = [
       { relativePath: "photo.png", sizeBytes: 100, mtime: 0, extension: "png" },
@@ -104,6 +112,15 @@ describe("listModelFiles", () => {
     const files = await listModelFiles(dir);
     const paths = files.map((f) => f.relativePath).sort();
     expect(paths).toEqual(["cover.jpg", "instructions.pdf", "part.stl", "photo.png"]);
+  });
+
+  it("tracks .sc and .md files as attachments", async () => {
+    await writeFile(join(dir, "part.sc"), "sc-source");
+    await writeFile(join(dir, "README.md"), "# readme");
+    await writeFile(join(dir, "notes.txt"), "text");
+
+    const files = await listModelFiles(dir);
+    expect(files.map((f) => f.relativePath).sort()).toEqual(["README.md", "part.sc"]);
   });
 
   it("tracks .step and .stp model files alongside the mesh formats", async () => {
@@ -224,6 +241,11 @@ describe("sanitizeUploadFilename", () => {
     expect(sanitizeUploadFilename("cover.webp")).toBe("cover.webp");
     expect(sanitizeUploadFilename("animated.gif")).toBe("animated.gif");
     expect(sanitizeUploadFilename("manual.pdf")).toBe("manual.pdf");
+  });
+
+  it("accepts .sc and .md filenames", () => {
+    expect(sanitizeUploadFilename("part.sc")).toBe("part.sc");
+    expect(sanitizeUploadFilename("README.MD")).toBe("README.MD");
   });
 
   it("rejects empty or dot-only names", () => {
