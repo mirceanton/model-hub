@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@base-ui/react": "^1.6.0",
-    "@fontsource-variable/geist": "^5.3.0",
+    "@fontsource-variable/geist": "^6.0.0",
     "@model-hub/shared": "workspace:*",
     "@react-three/drei": "^10.7.7",
     "@react-three/fiber": "^9.7.0",
